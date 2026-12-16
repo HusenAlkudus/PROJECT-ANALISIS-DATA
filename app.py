@@ -62,25 +62,37 @@ def get_df():
     d["YearMonth"] = d["Date"].dt.to_period("M").astype(str)
     return d
 
+SENTIMENS = ["negative", "neutral", "positive"]
+
 @st.cache_data
-def build_map_df(d):
+def build_map_df(d, tampil="Dominan"):
     loc_low = d["Location"].str.lower()
     rows = []
     for prov, (lat, lon, pat) in PROV_COORDS.items():
         sub = d[loc_low.str.contains(pat, regex=True, na=False)]
-        if len(sub) > 0:
-            dom = str(sub["News Tone Title"].mode().iloc[0])
-            top_loc = ", ".join(sub["Location"].value_counts().head(2).index.tolist())
-            contoh = str(sub["Title"].iloc[0])[:80]
-            rows.append({
-                "Provinsi": prov,
-                "lat": lat,
-                "lon": lon,
-                "Jumlah": len(sub),
-                "Sentimen Dominan": dom,
-                "Lokasi Terdampak": top_loc,
-                "Contoh Judul": contoh,
-            })
+        if len(sub) == 0:
+            continue
+        cnt = sub["News Tone Title"].value_counts()
+        if tampil == "Dominan":
+            warna = str(sub["News Tone Title"].mode().iloc[0])
+            ukuran = len(sub)
+        else:
+            ukuran = int(cnt.get(tampil, 0))
+            if ukuran == 0:
+                continue
+            warna = tampil
+        rows.append({
+            "Provinsi": prov,
+            "lat": lat,
+            "lon": lon,
+            "Jumlah": ukuran,
+            "Sentimen": warna,
+            "Negative": int(cnt.get("negative", 0)),
+            "Neutral": int(cnt.get("neutral", 0)),
+            "Positive": int(cnt.get("positive", 0)),
+            "Lokasi Terdampak": ", ".join(sub["Location"].value_counts().head(2).index.tolist()),
+            "Contoh Judul": str(sub["Title"].iloc[0])[:80],
+        })
     return pd.DataFrame(rows)
 
 bundle = get_bundle()
@@ -89,7 +101,6 @@ class_names = bundle["label_encoder"].inverse_transform(model_clf.classes_)
 media_freq = bundle["media_freq"]
 media_freq_lower = {str(k).strip().lower(): v for k, v in media_freq.items()}
 df = get_df()
-map_df = build_map_df(df)
 
 KEYWORDS = {
     "kw_karhutla": r"karhutla|kebakaran hutan|kebakaran lahan",
@@ -160,16 +171,28 @@ else:
 
 # Peta Seluruh Indonesia (Arahkan kursor ke titik lokasi karhutla)
 st.subheader("Peta Sebaran Lokasi Karhutla Seluruh Indonesia")
+tampil = st.radio(
+    "Tampilkan di peta",
+    ["Dominan", "negative", "neutral", "positive"],
+    horizontal=True,
+    format_func=lambda x: "Sentimen dominan per provinsi" if x == "Dominan" else f"Hanya {x}",
+)
+st.caption("Pilih 'Hanya negative' untuk melihat provinsi yang memiliki berita bernada negatif, "
+           "walaupun sentimen dominannya positive/neutral. Ukuran titik = jumlah berita.")
+map_df = build_map_df(df, tampil)
 fig_map = _scatter_map(
     map_df,
     lat="lat",
     lon="lon",
     size="Jumlah",
-    color="Sentimen Dominan",
+    color="Sentimen",
     hover_name="Provinsi",
     hover_data={
         "Jumlah": True,
-        "Sentimen Dominan": True,
+        "Sentimen": True,
+        "Negative": True,
+        "Neutral": True,
+        "Positive": True,
         "Lokasi Terdampak": True,
         "Contoh Judul": True,
         "lat": False,
